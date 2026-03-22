@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LED Color Calibrator</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+    }
+    
+    #color-patch {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: #fff;
+    }
+    
+    #controls {
+      position: fixed;
+      bottom: 40px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(20px);
+      padding: 24px 32px;
+      border-radius: 16px;
+      color: white;
+      min-width: 500px;
+      z-index: 100;
+    }
+    
+    #controls.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+    
+    .patch-name {
+      font-size: 18px;
+      font-weight: 600;
+    }
+    
+    .patch-nav {
+      display: flex;
+      gap: 8px;
+    }
+    
+    .patch-nav button {
+      background: rgba(255,255,255,0.2);
+      border: none;
+      color: white;
+      padding: 6px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    
+    .patch-nav button:hover {
+      background: rgba(255,255,255,0.3);
+    }
+    
+    .slider-row {
+      display: flex;
+      align-items: center;
+      margin-bottom: 12px;
+      gap: 12px;
+    }
+    
+    .slider-label {
+      width: 24px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    
+    .slider-label.r { color: #ff6b6b; }
+    .slider-label.g { color: #69db7c; }
+    .slider-label.b { color: #74c0fc; }
+    .slider-label.w { color: #fff; }
+    
+    input[type="range"] {
+      flex: 1;
+      height: 6px;
+      -webkit-appearance: none;
+      background: rgba(255,255,255,0.3);
+      border-radius: 3px;
+      outline: none;
+    }
+    
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      background: white;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+    
+    .slider-value {
+      width: 40px;
+      text-align: right;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    
+    .actions {
+      display: flex;
+      gap: 12px;
+      margin-top: 20px;
+    }
+    
+    .actions button {
+      flex: 1;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    
+    .btn-save {
+      background: #51cf66;
+      color: #000;
+    }
+    
+    .btn-skip {
+      background: rgba(255,255,255,0.2);
+      color: white;
+    }
+    
+    .btn-finish {
+      background: #339af0;
+      color: white;
+    }
+    
+    #setup {
+      position: fixed;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: #1a1a1a;
+      padding: 40px;
+      border-radius: 16px;
+      color: white;
+      z-index: 200;
+    }
+    
+    #setup input {
+      width: 100%;
+      padding: 12px;
+      margin: 12px 0;
+      border: 1px solid #333;
+      border-radius: 8px;
+      background: #2a2a2a;
+      color: white;
+      font-size: 16px;
+    }
+    
+    #setup button {
+      width: 100%;
+      padding: 14px;
+      background: #339af0;
+      border: none;
+      border-radius: 8px;
+      color: white;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    
+    #results {
+      position: fixed;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: #1a1a1a;
+      padding: 40px;
+      border-radius: 16px;
+      color: white;
+      z-index: 200;
+      max-width: 600px;
+      max-height: 80vh;
+      overflow-y: auto;
+      display: none;
+    }
+    
+    #results h2 {
+      margin-bottom: 20px;
+    }
+    
+    #results pre {
+      background: #2a2a2a;
+      padding: 16px;
+      border-radius: 8px;
+      font-size: 12px;
+      overflow-x: auto;
+    }
+    
+    .progress {
+      font-size: 12px;
+      color: rgba(255,255,255,0.6);
+    }
+    
+    .toggle-ui {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      background: rgba(0,0,0,0.5);
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 12px;
+      z-index: 100;
+    }
+  </style>
+</head>
+<body>
+  <div id="color-patch"></div>
+  
+  <button class="toggle-ui" onclick="toggleUI()">Hide UI (H)</button>
+  
+  <div id="setup">
+    <h2>LED Color Calibrator</h2>
+    <p style="color: #888; margin-bottom: 16px;">Enter your WLED device IP address</p>
+    <input type="text" id="wled-ip" placeholder="192.168.1.xxx" value="">
+    <button onclick="startCalibration()">Start Calibration</button>
+  </div>
+  
+  <div id="controls" class="hidden">
+    <div class="header">
+      <div>
+        <div class="patch-name" id="patch-name">D65 (6504K)</div>
+        <div class="progress" id="progress">Patch 1 of 11</div>
+      </div>
+      <div class="patch-nav">
+        <button onclick="prevPatch()">← Prev</button>
+        <button onclick="nextPatch()">Next →</button>
+      </div>
+    </div>
+    
+    <div class="slider-row" style="margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.2);">
+      <div class="slider-label" style="color: #ffd43b;">☀</div>
+      <input type="range" id="slider-bri" min="1" max="255" value="255" oninput="updateLED()">
+      <div class="slider-value" id="value-bri">255</div>
+    </div>
+    
+    <div class="slider-row">
+      <div class="slider-label r">R</div>
+      <input type="range" id="slider-r" min="0" max="255" value="255" oninput="updateLED()">
+      <div class="slider-value" id="value-r">255</div>
+    </div>
+    
+    <div class="slider-row">
+      <div class="slider-label g">G</div>
+      <input type="range" id="slider-g" min="0" max="255" value="255" oninput="updateLED()">
+      <div class="slider-value" id="value-g">255</div>
+    </div>
+    
+    <div class="slider-row">
+      <div class="slider-label b">B</div>
+      <input type="range" id="slider-b" min="0" max="255" value="255" oninput="updateLED()">
+      <div class="slider-value" id="value-b">255</div>
+    </div>
+    
+    <div class="slider-row">
+      <div class="slider-label w">W</div>
+      <input type="range" id="slider-w" min="0" max="255" value="255" oninput="updateLED()">
+      <div class="slider-value" id="value-w">255</div>
+    </div>
+    
+    <div class="actions">
+      <button class="btn-skip" onclick="skipPatch()">Skip</button>
+      <button class="btn-save" onclick="saveMatch()">Save Match ✓</button>
+      <button class="btn-finish" onclick="finishCalibration()">Finish</button>
+    </div>
+  </div>
+  
+  <div id="results">
+    <h2>Calibration Results</h2>
+    <pre id="results-data"></pre>
+    <button onclick="copyResults()" style="margin-top: 16px; width: 100%; padding: 12px; background: #51cf66; border: none; border-radius: 8px; cursor: pointer; font-weight: 600;">Copy to Clipboard</button>
+  </div>
+
+<script>
+// Color patches for calibration
+// sRGB values for various color temperatures and saturated colors
+const PATCHES = [
+  // Whites along Planckian locus (sRGB approximations)
+  { name: "D65 (6504K)", rgb: [255, 255, 255], cct: 6504, type: "white" },
+  { name: "D50 (5003K)", rgb: [255, 243, 224], cct: 5003, type: "white" },
+  { name: "4000K", rgb: [255, 228, 189], cct: 4000, type: "white" },
+  { name: "3000K", rgb: [255, 197, 143], cct: 3000, type: "white" },
+  { name: "2700K", rgb: [255, 180, 117], cct: 2700, type: "white" },
+  
+  // Saturated colors at 75% saturation
+  { name: "Red (75%)", rgb: [255, 64, 64], type: "saturated", hue: 0 },
+  { name: "Yellow (75%)", rgb: [255, 255, 64], type: "saturated", hue: 60 },
+  { name: "Green (75%)", rgb: [64, 255, 64], type: "saturated", hue: 120 },
+  { name: "Cyan (75%)", rgb: [64, 255, 255], type: "saturated", hue: 180 },
+  { name: "Blue (75%)", rgb: [64, 64, 255], type: "saturated", hue: 240 },
+  { name: "Magenta (75%)", rgb: [255, 64, 255], type: "saturated", hue: 300 },
+
+  // Secondary gaps (100% saturation)
+  { name: "Orange", rgb: [255, 128, 64], type: "secondary", hue: 30 },
+  { name: "Teal", rgb: [0, 255, 128], type: "secondary", hue: 150 },
+  { name: "Light Blue", rgb: [0, 128, 255], type: "secondary", hue: 210 },
+  { name: "Blue-Purple", rgb: [128, 0, 255], type: "secondary", hue: 270 },
+  { name: "Red-Purple", rgb: [255, 0, 128], type: "secondary", hue: 330 },
+  { name: "Sat Cyan", rgb: [0, 192, 255], type: "secondary", hue: 195 },
+];
+
+let wledIP = "";
+let currentPatchIndex = 0;
+let calibrationData = [];
+let uiVisible = true;
+
+function startCalibration() {
+  wledIP = document.getElementById("wled-ip").value.trim();
+  if (!wledIP) {
+    alert("Please enter WLED IP address");
+    return;
+  }
+  
+  document.getElementById("setup").style.display = "none";
+  document.getElementById("controls").classList.remove("hidden");
+  
+  loadPatch(0);
+}
+
+function loadPatch(index) {
+  currentPatchIndex = index;
+  const patch = PATCHES[index];
+  
+  // Set background color
+  const [r, g, b] = patch.rgb;
+  document.getElementById("color-patch").style.background = `rgb(${r}, ${g}, ${b})`;
+  
+  // Update UI
+  document.getElementById("patch-name").textContent = patch.name;
+  document.getElementById("progress").textContent = `Patch ${index + 1} of ${PATCHES.length}`;
+  
+  // Check if we have saved data for this patch
+  const saved = calibrationData.find(d => d.patchIndex === index);
+  if (saved) {
+    document.getElementById("slider-bri").value = saved.brightness || 255;
+    document.getElementById("slider-r").value = saved.rgbw[0];
+    document.getElementById("slider-g").value = saved.rgbw[1];
+    document.getElementById("slider-b").value = saved.rgbw[2];
+    document.getElementById("slider-w").value = saved.rgbw[3];
+  } else {
+    // Default to full brightness and white
+    document.getElementById("slider-bri").value = 255;
+    document.getElementById("slider-r").value = 255;
+    document.getElementById("slider-g").value = 255;
+    document.getElementById("slider-b").value = 255;
+    document.getElementById("slider-w").value = 255;
+  }
+  
+  updateSliderValues();
+  updateLED();
+}
+
+function updateSliderValues() {
+  document.getElementById("value-bri").textContent = document.getElementById("slider-bri").value;
+  document.getElementById("value-r").textContent = document.getElementById("slider-r").value;
+  document.getElementById("value-g").textContent = document.getElementById("slider-g").value;
+  document.getElementById("value-b").textContent = document.getElementById("slider-b").value;
+  document.getElementById("value-w").textContent = document.getElementById("slider-w").value;
+}
+
+async function updateLED() {
+  updateSliderValues();
+  
+  const bri = parseInt(document.getElementById("slider-bri").value);
+  const r = parseInt(document.getElementById("slider-r").value);
+  const g = parseInt(document.getElementById("slider-g").value);
+  const b = parseInt(document.getElementById("slider-b").value);
+  const w = parseInt(document.getElementById("slider-w").value);
+  
+  try {
+    await fetch(`http://${wledIP}/json/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        on: true,
+        bri: bri,
+        seg: [{ col: [[r, g, b, w]] }]
+      })
+    });
+  } catch (e) {
+    console.error("Failed to update WLED:", e);
+  }
+}
+
+function saveMatch() {
+  const bri = parseInt(document.getElementById("slider-bri").value);
+  const r = parseInt(document.getElementById("slider-r").value);
+  const g = parseInt(document.getElementById("slider-g").value);
+  const b = parseInt(document.getElementById("slider-b").value);
+  const w = parseInt(document.getElementById("slider-w").value);
+  
+  const patch = PATCHES[currentPatchIndex];
+  
+  // Remove any existing data for this patch
+  calibrationData = calibrationData.filter(d => d.patchIndex !== currentPatchIndex);
+  
+  // Add new data
+  calibrationData.push({
+    patchIndex: currentPatchIndex,
+    patchName: patch.name,
+    targetRGB: patch.rgb,
+    brightness: bri,
+    rgbw: [r, g, b, w],
+    cct: patch.cct || null,
+    type: patch.type
+  });
+  
+  // Move to next patch
+  if (currentPatchIndex < PATCHES.length - 1) {
+    loadPatch(currentPatchIndex + 1);
+  }
+}
+
+function skipPatch() {
+  if (currentPatchIndex < PATCHES.length - 1) {
+    loadPatch(currentPatchIndex + 1);
+  }
+}
+
+function prevPatch() {
+  if (currentPatchIndex > 0) {
+    loadPatch(currentPatchIndex - 1);
+  }
+}
+
+function nextPatch() {
+  if (currentPatchIndex < PATCHES.length - 1) {
+    loadPatch(currentPatchIndex + 1);
+  }
+}
+
+function finishCalibration() {
+  // Hide controls
+  document.getElementById("controls").classList.add("hidden");
+  
+  // Show results
+  const resultsDiv = document.getElementById("results");
+  resultsDiv.style.display = "block";
+  
+  // Format results
+  const results = {
+    timestamp: new Date().toISOString(),
+    wledIP: wledIP,
+    patches: calibrationData.sort((a, b) => a.patchIndex - b.patchIndex)
+  };
+  
+  document.getElementById("results-data").textContent = JSON.stringify(results, null, 2);
+}
+
+function copyResults() {
+  const text = document.getElementById("results-data").textContent;
+  navigator.clipboard.writeText(text);
+  alert("Copied to clipboard!");
+}
+
+function toggleUI() {
+  uiVisible = !uiVisible;
+  document.getElementById("controls").style.opacity = uiVisible ? 1 : 0;
+  document.getElementById("controls").style.pointerEvents = uiVisible ? "auto" : "none";
+  document.querySelector(".toggle-ui").textContent = uiVisible ? "Hide UI (H)" : "Show UI (H)";
+}
+
+// Keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  if (e.key === "h" || e.key === "H") {
+    toggleUI();
+  } else if (e.key === "Enter") {
+    saveMatch();
+  } else if (e.key === "ArrowLeft") {
+    prevPatch();
+  } else if (e.key === "ArrowRight") {
+    nextPatch();
+  } else if (e.key === "Escape") {
+    skipPatch();
+  }
+});
+</script>
+</body>
+</html>

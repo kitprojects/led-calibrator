@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LED Calibration Viewer v2</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, sans-serif; background: #1a1a1a; color: white; min-height: 100vh; }
+        #colorDisplay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 0; }
+        #ui { position: fixed; bottom: 20px; left: 20px; right: 20px; background: rgba(0,0,0,0.85); border-radius: 12px; padding: 20px; z-index: 100; }
+        .row { display: flex; gap: 12px; margin-bottom: 12px; align-items: center; }
+        label { min-width: 100px; font-size: 14px; }
+        input[type="range"] { flex: 1; }
+        input[type="text"], input[type="number"] { background: #333; border: 1px solid #555; color: white; padding: 8px; border-radius: 6px; }
+        input[type="number"] { width: 70px; }
+        button { background: #333; border: 1px solid #555; color: white; padding: 8px 16px; border-radius: 6px; cursor: pointer; }
+        button:hover { background: #444; }
+        button.active { background: #0066cc; }
+        select { background: #333; border: 1px solid #555; color: white; padding: 8px; border-radius: 6px; }
+        .info { font-size: 12px; color: #888; margin-top: 8px; }
+        #rgbwDisplay { font-family: monospace; color: #0f0; }
+        .toggle-group { display: flex; gap: 4px; }
+        .toggle-group button { flex: 1; }
+    </style>
+</head>
+<body>
+    <div id="colorDisplay"></div>
+    <div id="ui">
+        <div class="row">
+            <label>WLED IP:</label>
+            <input type="text" id="wledIP" placeholder="192.168.1.100" style="flex:1">
+            <button onclick="testConnection()">Test</button>
+        </div>
+        <div class="row">
+            <label>Method:</label>
+            <select id="methodSelect" onchange="updateColor()">
+                <option value="rbf">RBF (17 patches)</option>
+                <option value="poly">Polynomial (11)</option>
+                <option value="none">None</option>
+            </select>
+        </div>
+        <div class="row">
+            <label>Mode:</label>
+            <div class="toggle-group">
+                <button id="btnCCT" class="active" onclick="setMode('cct')">CCT</button>
+                <button id="btnColor" onclick="setMode('color')">Color</button>
+            </div>
+        </div>
+        <div class="row" id="cctRow">
+            <label>CCT:</label>
+            <input type="range" id="cctSlider" min="2700" max="6500" value="4000" oninput="updateColor()">
+            <span id="cctValue">4000K</span>
+        </div>
+        <div id="rgbRows" style="display:none">
+            <div class="row"><label>R:</label><input type="range" id="rSlider" min="0" max="255" value="255" oninput="updateColor()"><input type="number" id="rInput" value="255" onchange="syncSlider('r')"></div>
+            <div class="row"><label>G:</label><input type="range" id="gSlider" min="0" max="255" value="128" oninput="updateColor()"><input type="number" id="gInput" value="128" onchange="syncSlider('g')"></div>
+            <div class="row"><label>B:</label><input type="range" id="bSlider" min="0" max="255" value="64" oninput="updateColor()"><input type="number" id="bInput" value="64" onchange="syncSlider('b')"></div>
+        </div>
+        <div class="row">
+            <label>Brightness:</label>
+            <input type="range" id="briSlider" min="0" max="255" value="255" oninput="updateColor()">
+            <span id="briValue">100%</span>
+        </div>
+        <div class="row"><label>Output:</label><span id="rgbwDisplay">R:0 G:0 B:0 W:0</span></div>
+        <div class="info">H=hide, C=cycle method</div>
+    </div>
+<script>
+// 17 calibration points
+const CAL = [
+    [[255,255,255],[255,217,198,255]], [[255,243,224],[255,207,176,255]], [[255,228,189],[255,190,156,255]],
+    [[255,197,143],[255,157,108,255]], [[255,180,117],[255,138,70,255]], [[255,64,64],[255,52,59,135]],
+    [[255,255,64],[255,206,0,216]], [[64,255,64],[162,255,0,220]], [[64,255,255],[0,255,236,255]],
+    [[64,64,255],[0,86,255,117]], [[255,64,255],[255,0,210,154]], [[255,128,64],[255,121,0,74]],
+    [[0,255,128],[59,255,74,255]], [[0,128,255],[0,194,255,143]], [[128,0,255],[167,0,255,113]],
+    [[255,0,128],[255,0,112,94]], [[0,192,255],[0,231,255,190]]
+];
+const N = CAL.length;
+const X = CAL.map(p => p[0].map(v => v/255));
+const Y = CAL.map(p => p[1].map(v => v/255));
+
+// Thin plate spline kernel
+function phi(r) { return r < 1e-10 ? 0 : r*r*Math.log(r); }
+
+// Build and solve RBF system
+const M = N + 4;
+const A = Array(M).fill().map(() => Array(M).fill(0));
+for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+        const d = Math.sqrt((X[i][0]-X[j][0])**2 + (X[i][1]-X[j][1])**2 + (X[i][2]-X[j][2])**2);
+        A[i][j] = phi(d);
+    }
+    A[i][N] = 1; A[i][N+1] = X[i][0]; A[i][N+2] = X[i][1]; A[i][N+3] = X[i][2];
+    A[N][i] = 1; A[N+1][i] = X[i][0]; A[N+2][i] = X[i][1]; A[N+3][i] = X[i][2];
+}
+
+function solve(A, b) {
+    const n = A.length;
+    const aug = A.map((r,i) => [...r, b[i]]);
+    for (let c = 0; c < n; c++) {
+        let mx = c;
+        for (let r = c+1; r < n; r++) if (Math.abs(aug[r][c]) > Math.abs(aug[mx][c])) mx = r;
+        [aug[c], aug[mx]] = [aug[mx], aug[c]];
+        for (let r = c+1; r < n; r++) {
+            const f = aug[r][c] / aug[c][c];
+            for (let j = c; j <= n; j++) aug[r][j] -= f * aug[c][j];
+        }
+    }
+    const x = Array(n).fill(0);
+    for (let r = n-1; r >= 0; r--) {
+        x[r] = aug[r][n];
+        for (let j = r+1; j < n; j++) x[r] -= aug[r][j] * x[j];
+        x[r] /= aug[r][r];
+    }
+    return x;
+}
+
+const W = [0,1,2,3].map(ch => {
+    const b = Array(M).fill(0);
+    for (let i = 0; i < N; i++) b[i] = Y[i][ch];
+    return solve(A.map(r => [...r]), b);
+});
+
+function evalRBF(q) {
+    return W.map(w => {
+        let v = w[N] + w[N+1]*q[0] + w[N+2]*q[1] + w[N+3]*q[2];
+        for (let i = 0; i < N; i++) {
+            const d = Math.sqrt((q[0]-X[i][0])**2 + (q[1]-X[i][1])**2 + (q[2]-X[i][2])**2);
+            v += w[i] * phi(d);
+        }
+        return v;
+    });
+}
+
+function smoothstep(x) { x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); }
+
+function applyRBF(rgb, bri) {
+    const r = rgb[0]/255, g = rgb[1]/255, b = rgb[2]/255, br = bri/255;
+    const v = Math.max(r, g, b);
+    if (v === 0) return [0,0,0,0];
+    const norm = evalRBF([r/v, g/v, b/v]).map(x => x*v);
+    const direct = evalRBF([r, g, b]);
+    const t = smoothstep((v - 0.3) / 0.4);
+    return [0,1,2,3].map(i => Math.round(Math.max(0, Math.min(255, (norm[i]*(1-t) + direct[i]*t) * 255 * br))));
+}
+
+// Polynomial (11 patches)
+const POLY = [[204.61,160.80,11.58,-57.14],[45.20,-41.30,5.18,15.59],[0,-44.16,-441.96,809.61],
+    [-288.75,4.96,651.72,-81.06],[5.19,-92.02,3.58,33.84],[0,108.33,267.81,-515.95],
+    [0,-98.07,-318.23,71.46],[0,85.95,8.32,-65.19],[288.75,20.04,-71.78,7.81],[0,112.70,79.48,36.43]];
+
+function applyPoly(rgb, bri) {
+    const r = rgb[0]/255, g = rgb[1]/255, b = rgb[2]/255, br = bri/255;
+    const v = Math.max(r, g, b);
+    if (v === 0) return [0,0,0,0];
+    const rn = r/v, gn = g/v, bn = b/v;
+    const fN = [1,rn,gn,bn,rn*rn,gn*gn,bn*bn,rn*gn,rn*bn,gn*bn];
+    const fD = [1,r,g,b,r*r,g*g,b*b,r*g,r*b,g*b];
+    const norm = [0,0,0,0], direct = [0,0,0,0];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 10; j++) { norm[i] += fN[j]*POLY[j][i]; direct[i] += fD[j]*POLY[j][i]; }
+    norm.forEach((x,i) => norm[i] *= v);
+    const t = smoothstep((v - 0.3) / 0.4);
+    return [0,1,2,3].map(i => Math.round(Math.max(0, Math.min(255, (norm[i]*(1-t) + direct[i]*t) * br))));
+}
+
+function noCalib(rgb, bri) {
+    const br = bri/255, s = rgb.map(v => Math.round(v*br));
+    return [...s, Math.min(...s)];
+}
+
+const CCT = [{k:2700,rgb:[255,180,117]},{k:3000,rgb:[255,197,143]},{k:4000,rgb:[255,228,189]},{k:5003,rgb:[255,243,224]},{k:6504,rgb:[255,255,255]}];
+function cctToRGB(k) {
+    if (k <= CCT[0].k) return [...CCT[0].rgb];
+    if (k >= CCT[CCT.length-1].k) return [...CCT[CCT.length-1].rgb];
+    let lo, hi;
+    for (let i = 0; i < CCT.length-1; i++) if (k >= CCT[i].k && k <= CCT[i+1].k) { lo = CCT[i]; hi = CCT[i+1]; break; }
+    const t = (k - lo.k) / (hi.k - lo.k);
+    return [0,1,2].map(i => Math.round(lo.rgb[i] + t*(hi.rgb[i] - lo.rgb[i])));
+}
+
+let mode = 'cct', uiVis = true;
+function setMode(m) {
+    mode = m;
+    document.getElementById('btnCCT').classList.toggle('active', m==='cct');
+    document.getElementById('btnColor').classList.toggle('active', m==='color');
+    document.getElementById('cctRow').style.display = m==='cct' ? 'flex' : 'none';
+    document.getElementById('rgbRows').style.display = m==='color' ? 'block' : 'none';
+    updateColor();
+}
+function syncSlider(c) {
+    document.getElementById(c+'Slider').value = Math.max(0, Math.min(255, parseInt(document.getElementById(c+'Input').value)||0));
+    updateColor();
+}
+function updateColor() {
+    let rgb;
+    if (mode === 'cct') {
+        const k = parseInt(document.getElementById('cctSlider').value);
+        document.getElementById('cctValue').textContent = k + 'K';
+        rgb = cctToRGB(k);
+    } else {
+        rgb = ['r','g','b'].map(c => { const v = parseInt(document.getElementById(c+'Slider').value); document.getElementById(c+'Input').value = v; return v; });
+    }
+    const bri = parseInt(document.getElementById('briSlider').value);
+    document.getElementById('briValue').textContent = Math.round(bri/255*100) + '%';
+    const method = document.getElementById('methodSelect').value;
+    const rgbw = method === 'rbf' ? applyRBF(rgb, bri) : method === 'poly' ? applyPoly(rgb, bri) : noCalib(rgb, bri);
+    document.getElementById('colorDisplay').style.backgroundColor = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+    document.getElementById('rgbwDisplay').textContent = `R:${rgbw[0]} G:${rgbw[1]} B:${rgbw[2]} W:${rgbw[3]}`;
+    sendToWLED(rgbw);
+}
+async function sendToWLED(rgbw) {
+    const ip = document.getElementById('wledIP').value.trim();
+    if (!ip) return;
+    try { await fetch(`http://${ip}/json/state`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({on:true,bri:255,seg:[{col:[[rgbw[0],rgbw[1],rgbw[2],rgbw[3]]]}]}) }); } catch(e) {}
+}
+async function testConnection() {
+    const ip = document.getElementById('wledIP').value.trim();
+    if (!ip) { alert('Enter IP'); return; }
+    try { const r = await fetch(`http://${ip}/json/info`); const j = await r.json(); alert(`Connected: ${j.name}`); } catch(e) { alert('Failed: '+e.message); }
+}
+document.addEventListener('keydown', e => {
+    if (e.key === 'h' || e.key === 'H') { uiVis = !uiVis; document.getElementById('ui').style.display = uiVis ? 'block' : 'none'; }
+    if (e.key === 'c' || e.key === 'C') { const s = document.getElementById('methodSelect'), o = ['rbf','poly','none']; s.value = o[(o.indexOf(s.value)+1)%3]; updateColor(); }
+});
+updateColor();
+</script></body></html>
